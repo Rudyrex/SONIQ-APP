@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">SONIQ</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_playlists">Listas</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="unknown_artist">Artista desconocido</string>
+    <string name="unknown_title">Pista sin título</string>
+    <string name="close_player">Cerrar reproductor</string>
+    <string name="playback_notification_channel_name">Reproducción de música</string>
+    <string name="playback_notification_channel_desc">Controles de reproducción y canción actual</string>
+    <string name="permission_title">Accede a tu música local</string>
+    <string name="permission_description">SONIQ necesita permiso para leer los archivos de audio de todas las carpetas de tu dispositivo.</string>
+    <string name="permission_grant_button">Permitir acceso</string>
+    <string name="permission_pick_file_button">Elegir archivo de audio</string>
+    <string name="empty_library_title">Sin canciones encontradas</string>
+    <string name="empty_library_subtitle">No se encontraron archivos de audio que cumplan con la duración mínima configurada.</string>
+    <string name="search_placeholder">Buscar canción o artista…</string>
+    <string name="duration_filter_badge">Solo &gt; 1:30</string>
+    <string name="mode_normal">Normal</string>
+    <string name="mode_shuffle">Aleatorio</string>
+    <string name="mode_repeat_one">Repetir</string>
+    <string name="equalizer_title">Ecualizador</string>
+    <string name="settings_title">Ajustes</string>
+    <string name="playlists_title">Listas de reproducción</string>
+</resources>

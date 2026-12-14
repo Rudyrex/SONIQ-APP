@@ -1,0 +1,6 @@
+{
+  "name": "SONIQ",
+  "description": "Reproductor de música offline minimalista para Android con ecualizador, mezcla entre canciones, listas de reproducción y controles de notificación.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
