@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,27 +16,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,13 +44,17 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -59,7 +66,6 @@ import com.example.R
 import com.example.model.AudioTrack
 import com.example.model.SortDirection
 import com.example.model.TrackSortField
-import com.example.model.formatDurationMs
 import com.example.player.PlaybackUiState
 import com.example.ui.components.TrackRow
 import com.example.viewmodel.LibraryUiState
@@ -68,23 +74,28 @@ import com.example.viewmodel.LibraryUiState
 fun LibraryScreen(
     libraryState: LibraryUiState,
     searchQuery: String,
-    minDurationSec: Int,
     sortField: TrackSortField,
     sortDirection: SortDirection,
     playbackState: PlaybackUiState,
     onSearchQueryChange: (String) -> Unit,
-    onSelectSortField: (TrackSortField) -> Unit,
-    onToggleSortDirection: () -> Unit,
+    onSelectSortOption: (TrackSortField, SortDirection) -> Unit,
     onRequestPermission: () -> Unit,
     onPickAudioFile: () -> Unit,
     onRefresh: () -> Unit,
     onPlayTrack: (AudioTrack, List<AudioTrack>) -> Unit,
-    onShuffleAll: (List<AudioTrack>) -> Unit,
     onAddToPlaylist: (AudioTrack) -> Unit,
     bottomContentPadding: Dp,
     modifier: Modifier = Modifier
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var isSearchOpen by rememberSaveable { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -106,62 +117,113 @@ fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.displaySmall,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            val filterText = if (minDurationSec <= 0) {
-                                "Todas"
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    IconButton(
+                        onClick = {
+                            if (isSearchOpen) {
+                                isSearchOpen = false
+                                onSearchQueryChange("")
                             } else {
-                                "> ${formatDurationMs(minDurationSec * 1000L)}"
+                                isSearchOpen = true
                             }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = filterText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        },
+                        modifier = Modifier.testTag("library_search_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSearchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (isSearchOpen) "Cerrar búsqueda" else "Buscar",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { sortMenuExpanded = true },
+                            modifier = Modifier.testTag("library_sort_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = "Ordenar canciones",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false }
+                        ) {
+                            TrackSortField.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    trailingIcon = {
+                                        if (option == sortField) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        onSelectSortOption(option, sortDirection)
+                                    },
+                                    modifier = Modifier.testTag("sort_option_${option.name.lowercase()}")
+                                )
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                            SortDirection.entries.forEach { direction ->
+                                DropdownMenuItem(
+                                    text = { Text(direction.label) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (direction == SortDirection.ASCENDING) {
+                                                Icons.Rounded.ArrowUpward
+                                            } else {
+                                                Icons.Rounded.ArrowDownward
+                                            },
+                                            contentDescription = null,
+                                            tint = if (direction == sortDirection) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (direction == sortDirection) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        sortMenuExpanded = false
+                                        onSelectSortOption(sortField, direction)
+                                    },
+                                    modifier = Modifier.testTag("sort_direction_${direction.name.lowercase()}")
                                 )
                             }
                         }
-                        Text(
-                            text = stringResource(R.string.nav_library),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = onPickAudioFile,
-                        modifier = Modifier.testTag("library_pick_file_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AudioFile,
-                            contentDescription = stringResource(R.string.permission_pick_file_button),
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.testTag("library_refresh_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Actualizar biblioteca",
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 when (libraryState) {
+                    is LibraryUiState.CacheWarming -> {
+                        Box(modifier = Modifier.fillMaxSize())
+                    }
+
                     is LibraryUiState.PermissionRequired -> {
                         PermissionEmptyCard(
                             onGrantPermission = onRequestPermission,
@@ -189,51 +251,64 @@ fun LibraryScreen(
                     }
 
                     is LibraryUiState.Loaded -> {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.search_placeholder),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { onSearchQueryChange("") },
-                                        modifier = Modifier.testTag("library_clear_search")
-                                    ) {
+                        AnimatedVisibility(
+                            visible = isSearchOpen || searchQuery.isNotEmpty(),
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            Column {
+                                val searchPlaceholder = if (libraryState.totalCount == 1) {
+                                    "Buscar en 1 canción…"
+                                } else {
+                                    "Buscar en ${libraryState.totalCount} canciones…"
+                                }
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = onSearchQueryChange,
+                                    placeholder = {
+                                        Text(
+                                            text = searchPlaceholder,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    },
+                                    leadingIcon = {
                                         Icon(
-                                            Icons.Rounded.Clear,
-                                            contentDescription = "Limpiar búsqueda",
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("library_search_input")
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
+                                    },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { onSearchQueryChange("") },
+                                                modifier = Modifier.testTag("library_clear_search")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Clear,
+                                                    contentDescription = "Limpiar búsqueda",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(searchFocusRequester)
+                                        .testTag("library_search_input")
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+                        }
 
                         if (libraryState.tracks.isEmpty()) {
                             EmptyAudioState(
@@ -242,100 +317,13 @@ fun LibraryScreen(
                                 onPickAudioFile = onPickAudioFile
                             )
                         } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                            ) {
-                                Text(
-                                    text = "${libraryState.tracks.size} canciones",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box {
-                                        OutlinedButton(
-                                            onClick = { sortMenuExpanded = true },
-                                            shape = RoundedCornerShape(999.dp),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            modifier = Modifier.testTag("library_sort_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.Sort,
-                                                contentDescription = "Ordenar",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = sortField.label,
-                                                style = MaterialTheme.typography.labelLarge
-                                            )
-                                        }
-                                        DropdownMenu(
-                                            expanded = sortMenuExpanded,
-                                            onDismissRequest = { sortMenuExpanded = false }
-                                        ) {
-                                            TrackSortField.entries.forEach { option ->
-                                                DropdownMenuItem(
-                                                    text = { Text(option.label) },
-                                                    trailingIcon = {
-                                                        if (option == sortField) {
-                                                            Icon(
-                                                                Icons.Rounded.Check,
-                                                                contentDescription = null,
-                                                                tint = MaterialTheme.colorScheme.primary
-                                                            )
-                                                        }
-                                                    },
-                                                    onClick = {
-                                                        sortMenuExpanded = false
-                                                        onSelectSortField(option)
-                                                    },
-                                                    modifier = Modifier.testTag("sort_option_${option.name.lowercase()}")
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    IconButton(
-                                        onClick = onToggleSortDirection,
-                                        modifier = Modifier.testTag("library_sort_direction_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (sortDirection == SortDirection.ASCENDING) {
-                                                Icons.Rounded.ArrowUpward
-                                            } else {
-                                                Icons.Rounded.ArrowDownward
-                                            },
-                                            contentDescription = sortDirection.label,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-
-                                    FilledTonalButton(
-                                        onClick = { onShuffleAll(libraryState.tracks) },
-                                        shape = RoundedCornerShape(999.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                        modifier = Modifier.testTag("library_shuffle_all_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Shuffle,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text("Aleatorio", style = MaterialTheme.typography.labelLarge)
-                                    }
-                                }
+                            val listState = rememberLazyListState()
+                            LaunchedEffect(libraryState.sortField, libraryState.sortDirection, searchQuery) {
+                                listState.scrollToItem(0)
                             }
 
                             LazyColumn(
+                                state = listState,
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                 contentPadding = PaddingValues(bottom = bottomContentPadding + 16.dp),
                                 modifier = Modifier

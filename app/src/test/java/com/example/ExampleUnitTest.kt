@@ -9,14 +9,17 @@ import com.example.model.TrackSortField
 import com.example.model.UserSettings
 import com.example.model.formatDurationMs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
 
     private data class DummyTrack(
+        val id: String,
         val title: String,
-        val fileName: String,
-        val dateAdded: Long
+        val createdAtMs: Long,
+        val durationMs: Long
     )
 
     @Test
@@ -25,6 +28,8 @@ class ExampleUnitTest {
         val defaults = UserSettings()
         assertEquals(90, defaults.minDurationSec)
         assertEquals(AccentPalette.CORAL, defaults.accentPalette)
+        assertEquals(TrackSortField.ALPHABETICAL, defaults.sortField)
+        assertEquals(SortDirection.ASCENDING, defaults.sortDirection)
     }
 
     @Test
@@ -40,55 +45,100 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun sortItems_handlesTitleFileNameAndDateAdded() {
-        val t1 = DummyTrack(title = "Zeta", fileName = "02_track.mp3", dateAdded = 200L)
-        val t2 = DummyTrack(title = "Alfa", fileName = "01_track.mp3", dateAdded = 500L)
-        val list = listOf(t1, t2)
+    fun sortItems_handlesAlphabeticalDateCreatedAndDurationAscendingDescending() {
+        val t1 = DummyTrack(id = "1", title = "Zeta", createdAtMs = 200_000L, durationMs = 240_000L)
+        val t2 = DummyTrack(id = "2", title = "Árbol", createdAtMs = 500_000L, durationMs = 120_000L)
+        val t3 = DummyTrack(id = "3", title = "Beta", createdAtMs = 350_000L, durationMs = 180_000L)
+        val list = listOf(t1, t2, t3)
 
         assertEquals(
-            listOf("Alfa", "Zeta"),
+            listOf("Árbol", "Beta", "Zeta"),
             AudioScannerRepository.sortItems(
                 items = list,
-                field = TrackSortField.TITLE,
+                field = TrackSortField.ALPHABETICAL,
                 direction = SortDirection.ASCENDING,
                 titleSelector = { it.title },
-                fileNameSelector = { it.fileName },
-                dateAddedSelector = { it.dateAdded }
+                createdAtSelector = { it.createdAtMs },
+                durationSelector = { it.durationMs },
+                idSelector = { it.id }
             ).map { it.title }
         )
         assertEquals(
-            listOf("Zeta", "Alfa"),
+            listOf("Zeta", "Beta", "Árbol"),
             AudioScannerRepository.sortItems(
                 items = list,
-                field = TrackSortField.TITLE,
+                field = TrackSortField.ALPHABETICAL,
                 direction = SortDirection.DESCENDING,
                 titleSelector = { it.title },
-                fileNameSelector = { it.fileName },
-                dateAddedSelector = { it.dateAdded }
+                createdAtSelector = { it.createdAtMs },
+                durationSelector = { it.durationMs },
+                idSelector = { it.id }
             ).map { it.title }
         )
         assertEquals(
-            listOf("01_track.mp3", "02_track.mp3"),
+            listOf(200_000L, 350_000L, 500_000L),
             AudioScannerRepository.sortItems(
                 items = list,
-                field = TrackSortField.FILE_NAME,
+                field = TrackSortField.DATE_CREATED,
                 direction = SortDirection.ASCENDING,
                 titleSelector = { it.title },
-                fileNameSelector = { it.fileName },
-                dateAddedSelector = { it.dateAdded }
-            ).map { it.fileName }
+                createdAtSelector = { it.createdAtMs },
+                durationSelector = { it.durationMs },
+                idSelector = { it.id }
+            ).map { it.createdAtMs }
         )
         assertEquals(
-            listOf(500L, 200L),
+            listOf(500_000L, 350_000L, 200_000L),
             AudioScannerRepository.sortItems(
                 items = list,
-                field = TrackSortField.DATE_ADDED,
+                field = TrackSortField.DATE_CREATED,
                 direction = SortDirection.DESCENDING,
                 titleSelector = { it.title },
-                fileNameSelector = { it.fileName },
-                dateAddedSelector = { it.dateAdded }
-            ).map { it.dateAdded }
+                createdAtSelector = { it.createdAtMs },
+                durationSelector = { it.durationMs },
+                idSelector = { it.id }
+            ).map { it.createdAtMs }
         )
+        assertEquals(
+            listOf(120_000L, 180_000L, 240_000L),
+            AudioScannerRepository.sortItems(
+                items = list,
+                field = TrackSortField.DURATION,
+                direction = SortDirection.ASCENDING,
+                titleSelector = { it.title },
+                createdAtSelector = { it.createdAtMs },
+                durationSelector = { it.durationMs },
+                idSelector = { it.id }
+            ).map { it.durationMs }
+        )
+        assertEquals(
+            listOf(240_000L, 180_000L, 120_000L),
+            AudioScannerRepository.sortItems(
+                items = list,
+                field = TrackSortField.DURATION,
+                direction = SortDirection.DESCENDING,
+                titleSelector = { it.title },
+                createdAtSelector = { it.createdAtMs },
+                durationSelector = { it.durationMs },
+                idSelector = { it.id }
+            ).map { it.durationMs }
+        )
+    }
+
+    @Test
+    fun supportedAudioFormats_acceptsOnlyMp3AacM4aFlacWavOgg() {
+        assertTrue(AudioScannerRepository.isSupportedAudioFormat("song.mp3", null))
+        assertTrue(AudioScannerRepository.isSupportedAudioFormat("song.AAC", null))
+        assertTrue(AudioScannerRepository.isSupportedAudioFormat("song.m4a", null))
+        assertTrue(AudioScannerRepository.isSupportedAudioFormat("song.flac", null))
+        assertTrue(AudioScannerRepository.isSupportedAudioFormat("song.wav", null))
+        assertTrue(AudioScannerRepository.isSupportedAudioFormat("song.ogg", null))
+
+        assertFalse(AudioScannerRepository.isSupportedAudioFormat("voice.opus", "audio/opus"))
+        assertFalse(AudioScannerRepository.isSupportedAudioFormat("voice.amr", "audio/amr"))
+        assertFalse(AudioScannerRepository.isSupportedAudioFormat("track.wma", "audio/x-ms-wma"))
+        assertFalse(AudioScannerRepository.isSupportedAudioFormat("video.mp4", "video/mp4"))
+        assertFalse(AudioScannerRepository.isSupportedAudioFormat("note.3gp", "audio/3gpp"))
     }
 
     @Test

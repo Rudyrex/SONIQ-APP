@@ -171,7 +171,7 @@ fun SonaApp(viewModel: SonaViewModel) {
                 coroutineScope.launch {
                     val minLabel = formatDurationMs(settings.minDurationSec * 1000L)
                     snackbarHostState.showSnackbar(
-                        "Este archivo es más corto que la duración mínima ($minLabel)."
+                        "Solo se admiten formatos MP3, AAC, M4A, FLAC, WAV u OGG mayores a $minLabel."
                     )
                 }
             }
@@ -314,22 +314,31 @@ fun SonaApp(viewModel: SonaViewModel) {
                             LibraryScreen(
                                 libraryState = libraryState,
                                 searchQuery = searchQuery,
-                                minDurationSec = settings.minDurationSec,
                                 sortField = settings.sortField,
                                 sortDirection = settings.sortDirection,
                                 playbackState = playbackState,
                                 onSearchQueryChange = viewModel::updateSearchQuery,
-                                onSelectSortField = { field ->
-                                    viewModel.setSortOption(field, settings.sortDirection)
-                                },
-                                onToggleSortDirection = viewModel::toggleSortDirection,
+                                onSelectSortOption = viewModel::setSortOption,
                                 onRequestPermission = { audioPermissionLauncher.launch(audioPermission) },
                                 onPickAudioFile = {
-                                    openAudioDocumentLauncher.launch(arrayOf("audio/*"))
+                                    openAudioDocumentLauncher.launch(
+                                        arrayOf(
+                                            "audio/mpeg",
+                                            "audio/aac",
+                                            "audio/aac-adts",
+                                            "audio/mp4",
+                                            "audio/x-m4a",
+                                            "audio/flac",
+                                            "audio/x-flac",
+                                            "audio/wav",
+                                            "audio/x-wav",
+                                            "audio/ogg",
+                                            "application/ogg"
+                                        )
+                                    )
                                 },
-                                onRefresh = viewModel::refreshLibrary,
+                                onRefresh = viewModel::scanInBackground,
                                 onPlayTrack = viewModel::playTrack,
-                                onShuffleAll = viewModel::shuffleAndPlay,
                                 onAddToPlaylist = { trackPendingPlaylist = it },
                                 bottomContentPadding = bottomContentPadding
                             )
@@ -402,8 +411,6 @@ fun SonaApp(viewModel: SonaViewModel) {
                                         }
                                     }
                                 },
-                                onToggleCrossfade = viewModel::setCrossfadeEnabled,
-                                onCrossfadeDurationChange = viewModel::setCrossfadeDurationSec,
                                 onMinDurationSecChange = viewModel::setMinDurationSec,
                                 bottomContentPadding = bottomContentPadding
                             )

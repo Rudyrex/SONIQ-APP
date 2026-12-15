@@ -6,9 +6,9 @@ enum class EqualizerMode {
 }
 
 enum class TrackSortField(val label: String) {
-    TITLE("Alfabético"),
-    FILE_NAME("Por nombre"),
-    DATE_ADDED("Fecha agregado")
+    ALPHABETICAL("Alfabético"),
+    DATE_CREATED("Fecha de creación"),
+    DURATION("Duración")
 }
 
 enum class SortDirection(val label: String) {
@@ -119,10 +119,8 @@ data class UserSettings(
     val equalizerMode: EqualizerMode = EqualizerMode.APP,
     val selectedPreset: EqualizerPreset = EqualizerPreset.FLAT,
     val customBandLevelsMb: List<Int> = listOf(0, 0, 0, 0, 0),
-    val crossfadeEnabled: Boolean = false,
-    val crossfadeDurationSec: Int = 4,
     val minDurationSec: Int = 90,
-    val sortField: TrackSortField = TrackSortField.TITLE,
+    val sortField: TrackSortField = TrackSortField.ALPHABETICAL,
     val sortDirection: SortDirection = SortDirection.ASCENDING
 )
 

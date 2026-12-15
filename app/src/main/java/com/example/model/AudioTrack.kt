@@ -12,11 +12,11 @@ data class AudioTrack(
     val contentUri: Uri,
     val albumId: Long = -1L,
     val fileName: String = "",
-    val dateAddedSec: Long = 0L
+    val createdAtMs: Long = 0L
 ) {
     val displayTitle: String
-        get() = title?.takeIf { it.isNotBlank() }
-            ?: fileName.substringBeforeLast('.').takeIf { it.isNotBlank() }
+        get() = title?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fileName.substringBeforeLast('.').trim().takeIf { it.isNotEmpty() }
             ?: contentUri.lastPathSegment
             ?: "Pista sin título"
 

@@ -29,11 +29,14 @@ class SettingsRepository(private val context: Context) {
         val EQUALIZER_MODE = stringPreferencesKey("equalizer_mode")
         val EQUALIZER_PRESET = stringPreferencesKey("equalizer_preset")
         val CUSTOM_BAND_LEVELS = stringPreferencesKey("custom_band_levels")
-        val CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
-        val CROSSFADE_DURATION_SEC = intPreferencesKey("crossfade_duration_sec")
         val MIN_DURATION_SEC = intPreferencesKey("min_duration_sec")
         val SORT_FIELD = stringPreferencesKey("sort_field")
         val SORT_DIRECTION = stringPreferencesKey("sort_direction")
+        val HAS_COMPLETED_INITIAL_SCAN = booleanPreferencesKey("has_completed_initial_scan")
+    }
+
+    val hasCompletedInitialScanFlow: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[Keys.HAS_COMPLETED_INITIAL_SCAN] ?: false
     }
 
     val settingsFlow: Flow<UserSettings> = context.settingsDataStore.data.map { prefs ->
@@ -52,12 +55,10 @@ class SettingsRepository(private val context: Context) {
             ?.mapNotNull { it.trim().toIntOrNull() }
             ?.takeIf { it.isNotEmpty() }
             ?: listOf(0, 0, 0, 0, 0)
-        val crossfadeEnabled = prefs[Keys.CROSSFADE_ENABLED] ?: false
-        val crossfadeDurationSec = (prefs[Keys.CROSSFADE_DURATION_SEC] ?: 4).coerceIn(2, 10)
         val minDurationSec = (prefs[Keys.MIN_DURATION_SEC] ?: 90).coerceIn(0, 300)
         val sortField = prefs[Keys.SORT_FIELD]?.let {
             runCatching { TrackSortField.valueOf(it) }.getOrNull()
-        } ?: TrackSortField.TITLE
+        } ?: TrackSortField.ALPHABETICAL
         val sortDirection = prefs[Keys.SORT_DIRECTION]?.let {
             runCatching { SortDirection.valueOf(it) }.getOrNull()
         } ?: SortDirection.ASCENDING
@@ -68,8 +69,6 @@ class SettingsRepository(private val context: Context) {
             equalizerMode = eqMode,
             selectedPreset = eqPreset,
             customBandLevelsMb = customBands,
-            crossfadeEnabled = crossfadeEnabled,
-            crossfadeDurationSec = crossfadeDurationSec,
             minDurationSec = minDurationSec,
             sortField = sortField,
             sortDirection = sortDirection
@@ -104,14 +103,6 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun setCrossfadeEnabled(enabled: Boolean) {
-        context.settingsDataStore.edit { it[Keys.CROSSFADE_ENABLED] = enabled }
-    }
-
-    suspend fun setCrossfadeDurationSec(seconds: Int) {
-        context.settingsDataStore.edit { it[Keys.CROSSFADE_DURATION_SEC] = seconds.coerceIn(2, 10) }
-    }
-
     suspend fun setMinDurationSec(seconds: Int) {
         context.settingsDataStore.edit { it[Keys.MIN_DURATION_SEC] = seconds.coerceIn(0, 300) }
     }
@@ -121,5 +112,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.SORT_FIELD] = field.name
             prefs[Keys.SORT_DIRECTION] = direction.name
         }
+    }
+
+    suspend fun markInitialScanCompleted() {
+        context.settingsDataStore.edit { it[Keys.HAS_COMPLETED_INITIAL_SCAN] = true }
     }
 }

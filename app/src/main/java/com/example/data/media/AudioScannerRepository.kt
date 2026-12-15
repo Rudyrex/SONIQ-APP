@@ -8,50 +8,81 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import com.example.model.AudioTrack
 import com.example.model.SortDirection
 import com.example.model.TrackSortField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.Collator
+import java.util.Locale
 
 class AudioScannerRepository(private val context: Context) {
 
     companion object {
         const val DEFAULT_MIN_DURATION_MS = 90_000L
 
-        private val AUDIO_EXTENSIONS = setOf(
-            "mp3", "m4a", "aac", "flac", "ogg", "opus",
-            "wav", "wma", "amr", "3gp", "mka", "alac", "aiff"
+        // Únicamente soporte para formatos MP3, AAC, M4A, FLAC, WAV y OGG
+        val ALLOWED_EXTENSIONS = setOf("mp3", "aac", "m4a", "flac", "wav", "ogg")
+
+        private val ALLOWED_MIME_TYPES = setOf(
+            "audio/mpeg",
+            "audio/mp3",
+            "audio/aac",
+            "audio/aac-adts",
+            "audio/mp4",
+            "audio/x-m4a",
+            "audio/m4a",
+            "audio/flac",
+            "audio/x-flac",
+            "audio/wav",
+            "audio/x-wav",
+            "audio/wave",
+            "audio/vnd.wave",
+            "audio/ogg",
+            "application/ogg"
         )
+
+        fun isSupportedAudioFormat(fileName: String?, mimeType: String?): Boolean {
+            val ext = fileName?.substringAfterLast('.', "")?.trim()?.lowercase()
+            if (!ext.isNullOrEmpty()) {
+                return ext in ALLOWED_EXTENSIONS
+            }
+            val normalizedMime = mimeType?.trim()?.lowercase() ?: return false
+            return normalizedMime in ALLOWED_MIME_TYPES
+        }
 
         fun <T> sortItems(
             items: List<T>,
             field: TrackSortField,
             direction: SortDirection,
             titleSelector: (T) -> String,
-            fileNameSelector: (T) -> String,
-            dateAddedSelector: (T) -> Long
+            createdAtSelector: (T) -> Long,
+            durationSelector: (T) -> Long,
+            idSelector: (T) -> String
         ): List<T> {
-            val comparator = when (field) {
-                TrackSortField.TITLE -> compareBy<T>(
-                    { titleSelector(it).lowercase() },
-                    { fileNameSelector(it).lowercase() }
-                )
-                TrackSortField.FILE_NAME -> compareBy<T>(
-                    { fileNameSelector(it).lowercase() },
-                    { titleSelector(it).lowercase() }
-                )
-                TrackSortField.DATE_ADDED -> compareBy<T>(
-                    { dateAddedSelector(it) },
-                    { titleSelector(it).lowercase() }
-                )
+            val collator = Collator.getInstance(Locale("es", "ES")).apply {
+                strength = Collator.PRIMARY
             }
-            return if (direction == SortDirection.ASCENDING) {
-                items.sortedWith(comparator)
-            } else {
-                items.sortedWith(comparator.reversed())
+            val comparator = Comparator<T> { a, b ->
+                val primary = when (field) {
+                    TrackSortField.ALPHABETICAL -> collator.compare(
+                        titleSelector(a).trim(),
+                        titleSelector(b).trim()
+                    )
+                    TrackSortField.DATE_CREATED -> createdAtSelector(a).compareTo(createdAtSelector(b))
+                    TrackSortField.DURATION -> durationSelector(a).compareTo(durationSelector(b))
+                }
+                val ordered = if (direction == SortDirection.ASCENDING) primary else -primary
+                if (ordered != 0) {
+                    ordered
+                } else {
+                    val tieTitle = collator.compare(titleSelector(a).trim(), titleSelector(b).trim())
+                    if (tieTitle != 0) tieTitle else idSelector(a).compareTo(idSelector(b))
+                }
             }
+            return items.sortedWith(comparator)
         }
 
         fun sortTracks(
@@ -63,67 +94,76 @@ class AudioScannerRepository(private val context: Context) {
             field = field,
             direction = direction,
             titleSelector = { it.displayTitle },
-            fileNameSelector = { it.displayFileName },
-            dateAddedSelector = { it.dateAddedSec }
+            createdAtSelector = { it.createdAtMs },
+            durationSelector = { it.durationMs },
+            idSelector = { it.contentUri.toString() }
         )
     }
 
-    suspend fun scanDeviceAudio(minDurationMs: Long = DEFAULT_MIN_DURATION_MS): List<AudioTrack> =
-        withContext(Dispatchers.IO) {
-            val discoveredByPath = LinkedHashMap<String, AudioTrack>()
-            val discoveredByUri = LinkedHashMap<String, AudioTrack>()
+    suspend fun scanDeviceAudio(): List<AudioTrack> = withContext(Dispatchers.IO) {
+        val discoveredByPath = LinkedHashMap<String, AudioTrack>()
+        val discoveredByUri = LinkedHashMap<String, AudioTrack>()
 
-            fun recordTrack(pathKey: String?, track: AudioTrack) {
-                if (track.durationMs <= minDurationMs) return
-                if (!pathKey.isNullOrBlank()) {
-                    if (!discoveredByPath.containsKey(pathKey)) {
-                        discoveredByPath[pathKey] = track
-                    }
-                } else {
-                    val uriKey = track.contentUri.toString()
-                    if (!discoveredByUri.containsKey(uriKey)) {
-                        discoveredByUri[uriKey] = track
-                    }
+        fun recordTrack(pathKey: String?, track: AudioTrack) {
+            if (track.durationMs <= 0L) return
+            if (!pathKey.isNullOrBlank()) {
+                if (!discoveredByPath.containsKey(pathKey)) {
+                    discoveredByPath[pathKey] = track
+                }
+            } else {
+                val uriKey = track.contentUri.toString()
+                if (!discoveredByUri.containsKey(uriKey)) {
+                    discoveredByUri[uriKey] = track
                 }
             }
-
-            // 1. Scan MediaStore.Audio.Media (primary indexed audio)
-            queryMediaStoreAudio(
-                onTrack = { path, track -> recordTrack(path, track) }
-            )
-
-            // 2. Scan MediaStore.Files for audio files missed by MediaStore.Audio (e.g. Downloads, Documents, Telegram, WhatsApp)
-            queryMediaStoreFiles(
-                existingPaths = discoveredByPath.keys,
-                onTrack = { path, track -> recordTrack(path, track) }
-            )
-
-            // 3. Walk all visible storage roots (internal + SD cards) to find unindexed audio files
-            val unindexedPaths = mutableListOf<String>()
-            walkVisibleStorageRoots(
-                existingPaths = discoveredByPath.keys,
-                onTrack = { path, track ->
-                    recordTrack(path, track)
-                    unindexedPaths.add(path)
-                }
-            )
-
-            if (unindexedPaths.isNotEmpty()) {
-                runCatching {
-                    MediaScannerConnection.scanFile(
-                        context,
-                        unindexedPaths.toTypedArray(),
-                        null,
-                        null
-                    )
-                }
-            }
-
-            val all = ArrayList<AudioTrack>(discoveredByPath.size + discoveredByUri.size)
-            all.addAll(discoveredByPath.values)
-            all.addAll(discoveredByUri.values)
-            all.distinctBy { it.contentUri.toString() }
         }
+
+        queryMediaStoreAudio { path, track -> recordTrack(path, track) }
+
+        queryMediaStoreFiles(existingPaths = discoveredByPath.keys) { path, track ->
+            recordTrack(path, track)
+        }
+
+        val unindexedPaths = mutableListOf<String>()
+        walkVisibleStorageRoots(existingPaths = discoveredByPath.keys) { path, track ->
+            recordTrack(path, track)
+            unindexedPaths.add(path)
+        }
+
+        if (unindexedPaths.isNotEmpty()) {
+            runCatching {
+                MediaScannerConnection.scanFile(
+                    context,
+                    unindexedPaths.toTypedArray(),
+                    null,
+                    null
+                )
+            }
+        }
+
+        val all = ArrayList<AudioTrack>(discoveredByPath.size + discoveredByUri.size)
+        all.addAll(discoveredByPath.values)
+        all.addAll(discoveredByUri.values)
+        all.distinctBy { it.contentUri.toString() }
+    }
+
+    private fun resolveCreatedAtMs(
+        filePath: String?,
+        dateAddedSec: Long,
+        dateModifiedSec: Long
+    ): Long {
+        if (!filePath.isNullOrBlank()) {
+            val file = File(filePath)
+            if (file.exists() && file.lastModified() > 0L) {
+                return file.lastModified()
+            }
+        }
+        return when {
+            dateAddedSec > 0L -> dateAddedSec * 1000L
+            dateModifiedSec > 0L -> dateModifiedSec * 1000L
+            else -> 0L
+        }
+    }
 
     private fun queryMediaStoreAudio(onTrack: (String?, AudioTrack) -> Unit) {
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -140,7 +180,9 @@ class AudioScannerRepository(private val context: Context) {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.MIME_TYPE,
             MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.DATE_MODIFIED,
             MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.IS_RINGTONE,
             MediaStore.Audio.Media.IS_ALARM,
@@ -162,7 +204,9 @@ class AudioScannerRepository(private val context: Context) {
                 val durationCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
                 val albumIdCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
                 val displayNameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
                 val dateAddedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                val dateModifiedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
                 val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
                 val ringtoneCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_RINGTONE)
                 val alarmCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_ALARM)
@@ -174,15 +218,19 @@ class AudioScannerRepository(private val context: Context) {
                     val isNotification = notifCol >= 0 && cursor.getInt(notifCol) != 0
                     if (isRingtone || isAlarm || isNotification) continue
 
+                    val path = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    val fileName = (if (displayNameCol >= 0) cursor.getString(displayNameCol) else null)
+                        ?: path?.let { File(it).name }
+                        ?: ""
+                    val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+
+                    if (!isSupportedAudioFormat(fileName, mimeType)) continue
+
                     val id = cursor.getLong(idCol)
                     val contentUri = ContentUris.withAppendedId(
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                         id
                     )
-                    val path = if (dataCol >= 0) cursor.getString(dataCol) else null
-                    val fileName = (if (displayNameCol >= 0) cursor.getString(displayNameCol) else null)
-                        ?: path?.let { File(it).name }
-                        ?: ""
 
                     var title = if (titleCol >= 0) cursor.getString(titleCol) else null
                     var artist = if (artistCol >= 0) cursor.getString(artistCol) else null
@@ -190,6 +238,7 @@ class AudioScannerRepository(private val context: Context) {
                     var durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
                     val albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol) else -1L
                     val dateAdded = if (dateAddedCol >= 0) cursor.getLong(dateAddedCol) else 0L
+                    val dateModified = if (dateModifiedCol >= 0) cursor.getLong(dateModifiedCol) else 0L
 
                     if (durationMs <= 0L) {
                         val probed = probeMetadata(contentUri, path)
@@ -212,7 +261,7 @@ class AudioScannerRepository(private val context: Context) {
                             contentUri = contentUri,
                             albumId = albumId,
                             fileName = fileName,
-                            dateAddedSec = dateAdded
+                            createdAtMs = resolveCreatedAtMs(path, dateAdded, dateModified)
                         )
                     )
                 }
@@ -235,6 +284,7 @@ class AudioScannerRepository(private val context: Context) {
             MediaStore.Files.FileColumns.TITLE,
             MediaStore.Files.FileColumns.MIME_TYPE,
             MediaStore.Files.FileColumns.DATE_ADDED,
+            MediaStore.Files.FileColumns.DATE_MODIFIED,
             MediaStore.Files.FileColumns.DATA
         )
         val selection =
@@ -255,7 +305,9 @@ class AudioScannerRepository(private val context: Context) {
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
                 val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
                 val titleCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.TITLE)
-                val dateCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_ADDED)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+                val dateAddedCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_ADDED)
+                val dateModifiedCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
                 val dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
 
                 while (cursor.moveToNext()) {
@@ -265,11 +317,8 @@ class AudioScannerRepository(private val context: Context) {
                     val fileName = (if (nameCol >= 0) cursor.getString(nameCol) else null)
                         ?: path?.let { File(it).name }
                         ?: ""
-                    val ext = fileName.substringAfterLast('.', "").lowercase()
-                    if (ext.isNotEmpty() && ext !in AUDIO_EXTENSIONS) {
-                        // Allow non-extension if mime was audio/%, skip obvious video/image
-                        if (ext in setOf("mp4", "mkv", "avi", "jpg", "png", "webp", "pdf")) continue
-                    }
+                    val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                    if (!isSupportedAudioFormat(fileName, mimeType)) continue
 
                     val id = cursor.getLong(idCol)
                     val uri = if (path != null && File(path).canRead()) {
@@ -279,7 +328,8 @@ class AudioScannerRepository(private val context: Context) {
                     }
                     val probed = probeMetadata(uri, path) ?: continue
                     val title = probed.title ?: (if (titleCol >= 0) cursor.getString(titleCol) else null)
-                    val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
+                    val dateAdded = if (dateAddedCol >= 0) cursor.getLong(dateAddedCol) else 0L
+                    val dateModified = if (dateModifiedCol >= 0) cursor.getLong(dateModifiedCol) else 0L
 
                     onTrack(
                         path,
@@ -292,13 +342,13 @@ class AudioScannerRepository(private val context: Context) {
                             contentUri = uri,
                             albumId = -1L,
                             fileName = fileName,
-                            dateAddedSec = dateAdded
+                            createdAtMs = resolveCreatedAtMs(path, dateAdded, dateModified)
                         )
                     )
                 }
             }
         } catch (_: Exception) {
-            // Ignore on restricted scoped storage queries
+            // Ignore scoped storage restriction
         }
     }
 
@@ -313,7 +363,6 @@ class AudioScannerRepository(private val context: Context) {
                 root.walkTopDown()
                     .onEnter { dir ->
                         val name = dir.name
-                        // Skip hidden directories (.thumbnails, .Trash, etc.) and Android/data + Android/obb
                         if (name.startsWith(".")) return@onEnter false
                         val abs = dir.absolutePath
                         if (abs.endsWith("/Android/data") || abs.endsWith("/Android/obb")) {
@@ -325,7 +374,7 @@ class AudioScannerRepository(private val context: Context) {
                         if (!file.isFile || !file.canRead()) return@forEach
                         if (file.name.startsWith(".")) return@forEach
                         val ext = file.extension.lowercase()
-                        if (ext !in AUDIO_EXTENSIONS) return@forEach
+                        if (ext !in ALLOWED_EXTENSIONS) return@forEach
 
                         val absPath = file.absolutePath
                         if (absPath in existingPaths) return@forEach
@@ -343,14 +392,14 @@ class AudioScannerRepository(private val context: Context) {
                                 contentUri = uri,
                                 albumId = -1L,
                                 fileName = file.name,
-                                dateAddedSec = file.lastModified() / 1000L
+                                createdAtMs = file.lastModified()
                             )
                         )
                     }
             } catch (_: SecurityException) {
-                // Scoped directory access restriction on some Android 11+ folders
+                // Scoped storage directory restriction
             } catch (_: Exception) {
-                // Ignore IO errors on individual folders
+                // Ignore IO errors
             }
         }
     }
@@ -411,9 +460,12 @@ class AudioScannerRepository(private val context: Context) {
         uri: Uri,
         minDurationMs: Long = DEFAULT_MIN_DURATION_MS
     ): AudioTrack? = withContext(Dispatchers.IO) {
+        val mimeType = context.contentResolver.getType(uri)
+        val displayName = resolveOpenableFileName(uri)
+        if (!isSupportedAudioFormat(displayName, mimeType)) return@withContext null
+
         val probed = probeMetadata(uri, null) ?: return@withContext null
         if (probed.durationMs <= minDurationMs) return@withContext null
-        val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: ""
         AudioTrack(
             id = uri.toString().hashCode().toLong(),
             title = probed.title,
@@ -422,8 +474,29 @@ class AudioScannerRepository(private val context: Context) {
             durationMs = probed.durationMs,
             contentUri = uri,
             albumId = -1L,
-            fileName = fileName,
-            dateAddedSec = System.currentTimeMillis() / 1000L
+            fileName = displayName,
+            createdAtMs = System.currentTimeMillis()
         )
+    }
+
+    private fun resolveOpenableFileName(uri: Uri): String {
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: ""
     }
 }

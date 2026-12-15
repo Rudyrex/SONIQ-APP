@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.SonaApplication
+import com.example.data.local.CachedTrackDao
+import com.example.data.local.CachedTrackEntity
 import com.example.data.media.AudioScannerRepository
 import com.example.data.media.PlaylistModel
 import com.example.data.media.PlaylistRepository
@@ -20,24 +22,31 @@ import com.example.model.UserSettings
 import com.example.player.AudioEqualizerController
 import com.example.player.PlaybackUiState
 import com.example.player.PlayerControllerManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface LibraryUiState {
+    data object CacheWarming : LibraryUiState
     data object PermissionRequired : LibraryUiState
     data object Loading : LibraryUiState
-    data class Loaded(val tracks: List<AudioTrack>) : LibraryUiState
+    data class Loaded(
+        val tracks: List<AudioTrack>,
+        val totalCount: Int,
+        val sortField: TrackSortField,
+        val sortDirection: SortDirection
+    ) : LibraryUiState
 }
 
 class SonaViewModel(
     private val scannerRepository: AudioScannerRepository,
+    private val cachedTrackDao: CachedTrackDao,
     private val playlistRepository: PlaylistRepository,
     private val settingsRepository: SettingsRepository,
     private val playerController: PlayerControllerManager,
@@ -46,7 +55,7 @@ class SonaViewModel(
 
     private val _hasAudioPermission = MutableStateFlow(false)
     private val _isScanning = MutableStateFlow(false)
-    private val _scannedTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
+    private val _hasRunBackgroundScanThisSession = MutableStateFlow(false)
     private val _pickedTracks = MutableStateFlow<List<AudioTrack>>(emptyList())
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -54,59 +63,114 @@ class SonaViewModel(
     val settings: StateFlow<UserSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
 
-    init {
-        viewModelScope.launch {
-            settings.map { it.minDurationSec }
-                .distinctUntilChanged()
-                .collect {
-                    if (_hasAudioPermission.value) {
-                        refreshLibrary()
-                    }
-                }
-        }
-    }
+    private val hasCompletedInitialScan: StateFlow<Boolean?> =
+        settingsRepository.hasCompletedInitialScanFlow
+            .map<Boolean, Boolean?> { it }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val allTracks: StateFlow<List<AudioTrack>> = combine(
-        _scannedTracks,
+    private val cachedTracksState: StateFlow<List<AudioTrack>?> = cachedTrackDao.observeAll()
+        .map<List<CachedTrackEntity>, List<AudioTrack>?> { entities ->
+            entities
+                .filter { entity ->
+                    AudioScannerRepository.isSupportedAudioFormat(entity.fileName, null)
+                }
+                .map { it.toModel() }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private data class SortedTracksSnapshot(
+        val tracks: List<AudioTrack>,
+        val sortField: TrackSortField,
+        val sortDirection: SortDirection
+    )
+
+    private val sortedTracksSnapshot: StateFlow<SortedTracksSnapshot> = combine(
+        cachedTracksState,
         _pickedTracks,
         settings
-    ) { scanned, picked, currentSettings ->
+    ) { cached, picked, currentSettings ->
         val minMs = currentSettings.minDurationSec * 1000L
-        val combined = (scanned + picked)
+        val combined = ((cached ?: emptyList()) + picked)
             .distinctBy { it.contentUri.toString() }
             .filter { it.durationMs > minMs }
-        AudioScannerRepository.sortTracks(
+        val sorted = AudioScannerRepository.sortTracks(
             tracks = combined,
             field = currentSettings.sortField,
             direction = currentSettings.sortDirection
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        SortedTracksSnapshot(
+            tracks = sorted,
+            sortField = currentSettings.sortField,
+            sortDirection = currentSettings.sortDirection
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        SortedTracksSnapshot(emptyList(), TrackSortField.ALPHABETICAL, SortDirection.ASCENDING)
+    )
 
-    val libraryState: StateFlow<LibraryUiState> = combine(
+    val allTracks: StateFlow<List<AudioTrack>> = sortedTracksSnapshot
+        .map { it.tracks }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val scanStatusFlow = combine(
         _hasAudioPermission,
         _isScanning,
-        allTracks,
+        hasCompletedInitialScan,
+        cachedTracksState
+    ) { hasPerm, scanning, initialScanDone, rawCached ->
+        ScanStatusSnapshot(
+            hasPermission = hasPerm,
+            isScanning = scanning,
+            initialScanDone = initialScanDone,
+            rawCached = rawCached
+        )
+    }
+
+    private data class ScanStatusSnapshot(
+        val hasPermission: Boolean,
+        val isScanning: Boolean,
+        val initialScanDone: Boolean?,
+        val rawCached: List<AudioTrack>?
+    )
+
+    val libraryState: StateFlow<LibraryUiState> = combine(
+        scanStatusFlow,
+        _pickedTracks,
+        sortedTracksSnapshot,
         _searchQuery
-    ) { hasPerm, scanning, tracks, query ->
+    ) { status, picked, sortedSnapshot, query ->
+        val rawCached = status.rawCached
+        val initialScanDone = status.initialScanDone
         when {
-            !hasPerm && tracks.isEmpty() -> LibraryUiState.PermissionRequired
-            scanning && tracks.isEmpty() -> LibraryUiState.Loading
+            rawCached == null || initialScanDone == null ->
+                LibraryUiState.CacheWarming
+            !status.hasPermission && rawCached.isEmpty() && picked.isEmpty() ->
+                LibraryUiState.PermissionRequired
+            !initialScanDone && rawCached.isEmpty() && picked.isEmpty() && status.isScanning ->
+                LibraryUiState.Loading
             else -> {
+                val allSorted = sortedSnapshot.tracks
                 val filtered = if (query.isBlank()) {
-                    tracks
+                    allSorted
                 } else {
                     val q = query.trim().lowercase()
-                    tracks.filter { track ->
+                    allSorted.filter { track ->
                         track.displayTitle.lowercase().contains(q) ||
                             track.displayFileName.lowercase().contains(q) ||
                             (track.displayArtist?.lowercase()?.contains(q) == true) ||
                             (track.album?.lowercase()?.contains(q) == true)
                     }
                 }
-                LibraryUiState.Loaded(filtered)
+                LibraryUiState.Loaded(
+                    tracks = filtered,
+                    totalCount = allSorted.size,
+                    sortField = sortedSnapshot.sortField,
+                    sortDirection = sortedSnapshot.sortDirection
+                )
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState.Loading)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState.CacheWarming)
 
     val playlists: StateFlow<List<PlaylistModel>> = playlistRepository.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -121,29 +185,37 @@ class SonaViewModel(
     }
 
     fun onPermissionStatusChanged(granted: Boolean) {
-        val wasGranted = _hasAudioPermission.value
         _hasAudioPermission.value = granted
-        if (granted && (!wasGranted || _scannedTracks.value.isEmpty())) {
-            refreshLibrary()
+        if (granted && !_hasRunBackgroundScanThisSession.value) {
+            _hasRunBackgroundScanThisSession.value = true
+            scanInBackground()
         }
     }
 
-    fun refreshLibrary() {
-        if (!_hasAudioPermission.value) return
-        viewModelScope.launch {
+    fun scanInBackground() {
+        if (!_hasAudioPermission.value || _isScanning.value) return
+        viewModelScope.launch(Dispatchers.IO) {
             _isScanning.value = true
-            val minMs = settings.value.minDurationSec * 1000L
-            _scannedTracks.value = scannerRepository.scanDeviceAudio(minDurationMs = minMs)
-            _isScanning.value = false
+            try {
+                val freshTracks = scannerRepository.scanDeviceAudio()
+                val freshEntities = freshTracks.map { CachedTrackEntity.fromModel(it) }
+                val currentEntities = cachedTracksState.value?.map { CachedTrackEntity.fromModel(it) }
+                if (currentEntities == null || currentEntities.toSet() != freshEntities.toSet()) {
+                    cachedTrackDao.replaceAll(freshEntities)
+                }
+                settingsRepository.markInitialScanCompleted()
+            } finally {
+                _isScanning.value = false
+            }
         }
     }
 
-    fun onPickedAudioFile(uri: Uri, onRejectedTooShort: () -> Unit) {
+    fun onPickedAudioFile(uri: Uri, onRejected: () -> Unit) {
         viewModelScope.launch {
             val minMs = settings.value.minDurationSec * 1000L
             val track = scannerRepository.inspectPickedAudioUri(uri, minDurationMs = minMs)
             if (track == null) {
-                onRejectedTooShort()
+                onRejected()
             } else {
                 _pickedTracks.value = (_pickedTracks.value + track)
                     .distinctBy { it.contentUri.toString() }
@@ -162,24 +234,14 @@ class SonaViewModel(
         }
     }
 
-    fun toggleSortDirection() {
-        val current = settings.value
-        val nextDir = if (current.sortDirection == SortDirection.ASCENDING) {
-            SortDirection.DESCENDING
-        } else {
-            SortDirection.ASCENDING
-        }
-        setSortOption(current.sortField, nextDir)
-    }
-
     fun playTrack(track: AudioTrack, queue: List<AudioTrack>) {
         val index = queue.indexOfFirst { it.contentUri == track.contentUri }.coerceAtLeast(0)
         playerController.playQueue(queue, index)
     }
 
-    fun shuffleAndPlay(queue: List<AudioTrack>) {
-        if (queue.isEmpty()) return
-        val shuffled = queue.shuffled()
+    fun shuffleAndPlay(tracks: List<AudioTrack>) {
+        if (tracks.isEmpty()) return
+        val shuffled = tracks.shuffled()
         playerController.playQueue(shuffled, 0)
     }
 
@@ -273,18 +335,6 @@ class SonaViewModel(
         }
     }
 
-    fun setCrossfadeEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setCrossfadeEnabled(enabled)
-        }
-    }
-
-    fun setCrossfadeDurationSec(seconds: Int) {
-        viewModelScope.launch {
-            settingsRepository.setCrossfadeDurationSec(seconds)
-        }
-    }
-
     fun setMinDurationSec(seconds: Int) {
         viewModelScope.launch {
             settingsRepository.setMinDurationSec(seconds)
@@ -296,6 +346,7 @@ class SonaViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return SonaViewModel(
                 scannerRepository = app.audioScannerRepository,
+                cachedTrackDao = app.database.cachedTrackDao(),
                 playlistRepository = app.playlistRepository,
                 settingsRepository = app.settingsRepository,
                 playerController = app.playerControllerManager,

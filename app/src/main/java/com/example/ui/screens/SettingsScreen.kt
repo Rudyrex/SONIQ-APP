@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -61,8 +60,6 @@ fun SettingsScreen(
     onSelectEqualizerMode: (EqualizerMode) -> Unit,
     onOpenAppEqualizer: () -> Unit,
     onOpenSystemEqualizer: () -> Unit,
-    onToggleCrossfade: (Boolean) -> Unit,
-    onCrossfadeDurationChange: (Int) -> Unit,
     onMinDurationSecChange: (Int) -> Unit,
     bottomContentPadding: Dp,
     modifier: Modifier = Modifier
@@ -91,7 +88,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Personaliza tu experiencia offline en SONIQ",
+                    text = "Personaliza tu experiencia en SONIQ",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -397,77 +394,6 @@ fun SettingsScreen(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                SectionHeader("Reproducción")
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onToggleCrossfade(!settings.crossfadeEnabled) }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Mezcla entre canciones",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = "Superpone y mezcla la siguiente pista antes de terminar la actual",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = settings.crossfadeEnabled,
-                                onCheckedChange = onToggleCrossfade,
-                                modifier = Modifier.testTag("settings_crossfade_switch")
-                            )
-                        }
-
-                        if (settings.crossfadeEnabled) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Duración de la mezcla",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "${settings.crossfadeDurationSec} s",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Slider(
-                                value = settings.crossfadeDurationSec.toFloat(),
-                                onValueChange = { onCrossfadeDurationChange(it.roundToInt()) },
-                                valueRange = 2f..10f,
-                                steps = 7,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_crossfade_slider")
                             )
                         }
                     }

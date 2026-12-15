@@ -187,15 +187,25 @@ class PlayerControllerManager(private val context: Context) {
 
     fun skipToNext() {
         val mc = controller ?: return
-        mc.sendCustomCommand(SessionCommand(PlaybackService.ACTION_MIX_NEXT, Bundle.EMPTY), Bundle.EMPTY)
+        if (mc.hasNextMediaItem()) {
+            mc.seekToNextMediaItem()
+            mc.play()
+        } else if (mc.mediaItemCount > 0) {
+            mc.seekTo(0, 0L)
+            mc.play()
+        }
     }
 
     fun skipToPrevious() {
         val mc = controller ?: return
         if (mc.currentPosition > 3500L) {
             mc.seekTo(0L)
-        } else {
-            mc.sendCustomCommand(SessionCommand(PlaybackService.ACTION_MIX_PREVIOUS, Bundle.EMPTY), Bundle.EMPTY)
+        } else if (mc.hasPreviousMediaItem()) {
+            mc.seekToPreviousMediaItem()
+            mc.play()
+        } else if (mc.mediaItemCount > 0) {
+            mc.seekTo(mc.mediaItemCount - 1, 0L)
+            mc.play()
         }
     }
 
