@@ -53,6 +53,32 @@ class AudioScannerRepository(private val context: Context) {
             return normalizedMime in ALLOWED_MIME_TYPES
         }
 
+        private fun resolveStoredFileName(
+            displayName: String?,
+            filePath: String?,
+            mimeType: String?
+        ): String {
+            val pathName = filePath?.let { File(it).name }
+            val chosen = when {
+                !pathName.isNullOrBlank() && pathName.contains('.') -> pathName
+                !displayName.isNullOrBlank() && displayName.contains('.') -> displayName
+                !displayName.isNullOrBlank() -> displayName
+                !pathName.isNullOrBlank() -> pathName
+                else -> ""
+            }
+            if (chosen.contains('.')) return chosen
+            val fallbackExt = when (mimeType?.trim()?.lowercase()) {
+                "audio/mpeg", "audio/mp3" -> "mp3"
+                "audio/aac", "audio/aac-adts" -> "aac"
+                "audio/mp4", "audio/x-m4a", "audio/m4a" -> "m4a"
+                "audio/flac", "audio/x-flac" -> "flac"
+                "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave" -> "wav"
+                "audio/ogg", "application/ogg" -> "ogg"
+                else -> null
+            }
+            return if (fallbackExt != null && chosen.isNotBlank()) "$chosen.$fallbackExt" else chosen
+        }
+
         fun <T> sortItems(
             items: List<T>,
             field: TrackSortField,
@@ -219,10 +245,9 @@ class AudioScannerRepository(private val context: Context) {
                     if (isRingtone || isAlarm || isNotification) continue
 
                     val path = if (dataCol >= 0) cursor.getString(dataCol) else null
-                    val fileName = (if (displayNameCol >= 0) cursor.getString(displayNameCol) else null)
-                        ?: path?.let { File(it).name }
-                        ?: ""
+                    val rawDisplayName = if (displayNameCol >= 0) cursor.getString(displayNameCol) else null
                     val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                    val fileName = resolveStoredFileName(rawDisplayName, path, mimeType)
 
                     if (!isSupportedAudioFormat(fileName, mimeType)) continue
 
@@ -314,10 +339,9 @@ class AudioScannerRepository(private val context: Context) {
                     val path = if (dataCol >= 0) cursor.getString(dataCol) else null
                     if (path != null && path in existingPaths) continue
 
-                    val fileName = (if (nameCol >= 0) cursor.getString(nameCol) else null)
-                        ?: path?.let { File(it).name }
-                        ?: ""
+                    val rawDisplayName = if (nameCol >= 0) cursor.getString(nameCol) else null
                     val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                    val fileName = resolveStoredFileName(rawDisplayName, path, mimeType)
                     if (!isSupportedAudioFormat(fileName, mimeType)) continue
 
                     val id = cursor.getLong(idCol)

@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -318,8 +319,28 @@ fun LibraryScreen(
                             )
                         } else {
                             val listState = rememberLazyListState()
+                            var keepPinnedToTop by remember { mutableStateOf(true) }
+
+                            LaunchedEffect(listState) {
+                                snapshotFlow {
+                                    listState.isScrollInProgress to
+                                        (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0)
+                                }.collect { (scrolling, atTop) ->
+                                    if (scrolling) {
+                                        keepPinnedToTop = atTop
+                                    }
+                                }
+                            }
+
                             LaunchedEffect(libraryState.sortField, libraryState.sortDirection, searchQuery) {
+                                keepPinnedToTop = true
                                 listState.scrollToItem(0)
+                            }
+
+                            LaunchedEffect(libraryState.tracks) {
+                                if (keepPinnedToTop) {
+                                    listState.scrollToItem(0)
+                                }
                             }
 
                             LazyColumn(
